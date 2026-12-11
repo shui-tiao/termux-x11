@@ -1,0 +1,87 @@
+name: 同步上游
+
+# 自动把 termux/termux-x11 的新提交合并到本仓库；一旦有更新，立即触发中文版重新构建并滚动发布到 zh-latest。
+
+on:
+  schedule:
+    # 每天 03:17 UTC（北京时间 11:17）检查一次
+    - cron: '17 3 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  actions: write
+  issues: write
+
+concurrency:
+  group: sync-upstream
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    name: "Merge upstream & rebuild"
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Merge upstream
+        id: merge
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -uo pipefail
+          echo "updated=false" >> "$GITHUB_OUTPUT"
+          echo "conflict=false" >> "$GITHUB_OUTPUT"
+          if RESP=$(gh api -X POST "repos/${GITHUB_REPOSITORY}/merge-upstream" -f branch=master 2>/tmp/err.txt); then
+            echo "$RESP" | jq -r '"merge_type=\(.merge_type) base=\(.base_branch)"'
+            MT=$(echo "$RESP" | jq -r '.merge_type')
+            if [ "$MT" != "none" ]; then
+              echo "updated=true" >> "$GITHUB_OUTPUT"
+              echo "上游有新提交，合并方式：$MT"
+            else
+              echo "已是最新，无需重建"
+            fi
+          else
+            echo "::warning::merge-upstream 失败，可能是文件冲突"
+            cat /tmp/err.txt || true
+            echo "conflict=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Report conflict
+        if: steps.merge.outputs.conflict == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -e
+          TITLE="上游同步冲突：需要人工处理"
+          EXIST=$(gh issue list --state open --search "$TITLE in:title" --json number --jq '.[0].number // empty')
+          if [ -n "$EXIST" ]; then
+            gh issue comment "$EXIST" --body "又检测到一次上游同步冲突（$(date -u '+%Y-%m-%d %H:%M UTC')），请手动处理。"
+          else
+            gh issue create --title "$TITLE" --body "$(cat <<'EOF'
+          `merge-upstream` 返回冲突，自动同步已跳过。
+
+          常见原因：上游改动了本仓库也修改过的文件（`lorie/src/main/res/values/arrays.xml`、`lorie/src/main/res/xml/preferences.xml`）。
+
+          处理方式（本地）：
+
+          ```bash
+          git remote add upstream https://github.com/termux/termux-x11.git   # 若未添加
+          git fetch upstream
+          git merge upstream/master
+          # 解决冲突：优先保留新增的 *Entries 显示数组与 entries 指向，同时吸收上游的新字符串/新偏好项
+          git push origin master
+          ```
+
+          处理完成后可手动运行「简体中文发行版」工作流（release_tag 填 `zh-latest`）重新出包。
+          EOF
+          )"
+          fi
+
+      - name: Trigger rebuild
+        if: steps.merge.outputs.updated == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -e
+          gh workflow run zh-release.yml --ref master -f release_tag=zh-latest
+          echo "已触发中文版重建：zh-latest"

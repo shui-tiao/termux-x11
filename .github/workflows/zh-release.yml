@@ -5,6 +5,11 @@ name: 简体中文发行版
 
 on:
   workflow_dispatch:
+    inputs:
+      release_tag:
+        description: '发布用的 tag（留空则按 ref 判断；同步上游时自动传 zh-latest 滚动发布）'
+        required: false
+        default: ''
   push:
     tags:
       - 'v*'
@@ -68,15 +73,46 @@ jobs:
           name: termux-x11-zh-release
           path: ./out/*
 
+      - name: Resolve release tag
+        id: tag
+        if: startsWith(github.ref, 'refs/tags/') || inputs.release_tag != ''
+        run: |
+          set -e
+          if [ "${GITHUB_REF_TYPE}" = "tag" ]; then
+            TAG="${GITHUB_REF_NAME}"
+          else
+            TAG="${{ inputs.release_tag }}"
+          fi
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+
       - name: Publish release
-        if: startsWith(github.ref, 'refs/tags/')
+        if: steps.tag.outputs.tag != ''
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -e
-          TAG="${GITHUB_REF_NAME}"
+          TAG="${{ steps.tag.outputs.tag }}"
+          TITLE="Termux:X11 简体中文版 $TAG"
+          case "$TAG" in
+            zh-latest) TITLE="Termux:X11 简体中文版（跟随上游最新提交，滚动更新）" ;;
+          esac
           gh release view "$TAG" >/dev/null 2>&1 || \
             gh release create "$TAG" \
-              --title "Termux:X11 简体中文版 $TAG" \
+              --title "$TITLE" \
               --notes-file .github/RELEASE_NOTES_zh.md
           gh release upload "$TAG" out/* --clobber
+
+      - name: Update release notes
+        if: steps.tag.outputs.tag != ''
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="${{ steps.tag.outputs.tag }}"
+          {
+            cat .github/RELEASE_NOTES_zh.md
+            echo
+            echo "---"
+            echo "构建信息：commit \`${GITHUB_SHA}\`，构建时间 $(date -u '+%Y-%m-%d %H:%M UTC')。"
+          } > /tmp/notes.md
+          gh release edit "$TAG" --notes-file /tmp/notes.md
+
