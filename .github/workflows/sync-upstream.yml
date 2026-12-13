@@ -53,11 +53,11 @@ jobs:
         run: |
           set -e
           TITLE="上游同步冲突：需要人工处理"
-          EXIST=$(gh issue list --state open --search "$TITLE in:title" --json number --jq '.[0].number // empty')
+          EXIST=$(gh issue list -R "$GITHUB_REPOSITORY" --state open --search "$TITLE in:title" --json number --jq '.[0].number // empty')
           if [ -n "$EXIST" ]; then
-            gh issue comment "$EXIST" --body "又检测到一次上游同步冲突（$(date -u '+%Y-%m-%d %H:%M UTC')），请手动处理。"
+            gh issue comment "$EXIST" -R "$GITHUB_REPOSITORY" --body "又检测到一次上游同步冲突（$(date -u '+%Y-%m-%d %H:%M UTC')），请手动处理。"
           else
-            gh issue create --title "$TITLE" --body "$(cat <<'EOF'
+            gh issue create -R "$GITHUB_REPOSITORY" --title "$TITLE" --body "$(cat <<'EOF'
           `merge-upstream` 返回冲突，自动同步已跳过。
 
           常见原因：上游改动了本仓库也修改过的文件（`lorie/src/main/res/values/arrays.xml`、`lorie/src/main/res/xml/preferences.xml`）。
@@ -83,5 +83,6 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -e
-          gh workflow run zh-release.yml --ref master -f release_tag=zh-latest
+          # 本 job 没有 checkout，gh 无法从工作区推断仓库，必须显式指定 -R
+          gh workflow run zh-release.yml -R "$GITHUB_REPOSITORY" --ref master -f release_tag=zh-latest
           echo "已触发中文版重建：zh-latest"

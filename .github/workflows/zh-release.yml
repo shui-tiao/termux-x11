@@ -96,11 +96,11 @@ jobs:
           case "$TAG" in
             zh-latest) TITLE="Termux:X11 简体中文版（跟随上游最新提交，滚动更新）" ;;
           esac
-          gh release view "$TAG" >/dev/null 2>&1 || \
-            gh release create "$TAG" \
+          gh release view "$TAG" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1 || \
+            gh release create "$TAG" -R "$GITHUB_REPOSITORY" \
               --title "$TITLE" \
               --notes-file .github/RELEASE_NOTES_zh.md
-          gh release upload "$TAG" out/* --clobber
+          gh release upload "$TAG" out/* -R "$GITHUB_REPOSITORY" --clobber
 
       - name: Update release notes
         if: steps.tag.outputs.tag != ''
@@ -114,5 +114,5 @@ jobs:
             echo "---"
             echo "构建信息：commit \`${GITHUB_SHA}\`，构建时间 $(date -u '+%Y-%m-%d %H:%M UTC')。"
           } > /tmp/notes.md
-          gh release edit "$TAG" --notes-file /tmp/notes.md
+          gh release edit "$TAG" -R "$GITHUB_REPOSITORY" --notes-file /tmp/notes.md
 
